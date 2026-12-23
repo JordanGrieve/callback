@@ -231,7 +231,8 @@ URL; when it had to cut, `_StartCall` sends the full set as a
   `Content-Security-Policy`.
 - The `migrate` job in `.github/workflows/ci.yml` applies migrations on push to
   `main`, but nothing makes Vercel wait for it, so a new build can go live before
-  its migration has run. Keep schema changes backwards compatible. The job needs a single
+  its migration has run. If new code needs a new
+  column, release the migration first and the code that uses it after. The job needs a single
   `DATABASE_URL` repository secret (Settings → Secrets and variables →
   Actions). Without it the job logs a notice and exits cleanly rather than
   failing. Use the connection string your provider gives you verbatim — the
