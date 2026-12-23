@@ -1,19 +1,42 @@
-# Callback — AI Powered Job Prep
+# Callback
 
-Callback helps candidates prepare for a specific job. You paste in a job
-description, run a live **voice** mock interview against an AI interviewer that
-asks follow-ups based on that role, and then get written, scored feedback on how
-you did.
+Mock interviews for one specific job. Paste in a job advert, talk to an AI interviewer that
+asks follow-up questions about that role, then get written, scored feedback on how you did.
 
-Under the hood: Next.js 16 (App Router, Turbopack) and React 19, Clerk for auth
-and billing, Postgres via Drizzle ORM, [Hume EVI](https://platform.hume.ai) for
-the voice conversation, and Google Gemini (through the Vercel AI SDK) for the
-written feedback. `proxy.ts` layers Clerk auth over Arcjet shield, bot detection
-and rate limiting.
+[![CI](https://github.com/JordanGrieve/callback/actions/workflows/ci.yml/badge.svg)](https://github.com/JordanGrieve/callback/actions/workflows/ci.yml)
+
+**Live:** <https://jobinterview-prep.com>
+
+![The Callback landing page: "Practise the interview before it counts", with a Start practising free button and three steps](docs/images/landing.jpg)
+
+## About
+
+Practising with a list of generic questions doesn't tell you how you'd come across in the
+interview you actually have next week. Callback does three things, each tied to one job
+description:
+
+- **Practice interviewing.** A live voice conversation, then written feedback scored across
+  seven categories.
+- **Technical questions.** Generated at the difficulty you choose, with an AI review of the
+  answer you type. Your answers, the feedback and the ratings are saved to your account.
+- **Resume review.** Upload a PDF, `.txt` or `.md` file and have it assessed against that
+  role. The file goes to Google Gemini for the review and is never stored. Its name and the
+  written feedback are.
+
+## Tech stack
+
+| Part | Built with |
+| --- | --- |
+| App | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS |
+| Voice interview | [Hume EVI](https://platform.hume.ai) |
+| Written feedback | Google Gemini, through the Vercel AI SDK |
+| Sign-in and billing | Clerk |
+| Data | Postgres, through Drizzle ORM |
+| Protection | Arcjet: shield, bot detection and rate limiting |
 
 ## Prerequisites
 
-- **Node 20.9+** (see `.nvmrc` — `nvm use` picks it up)
+- **Node 20.19+, or 22.12+** (see `.nvmrc` — `nvm use` picks it up)
 - **Docker Desktop**, for the local Postgres container
 - Accounts on four external services: **Clerk**, **Hume AI**, **Google AI
   Studio**, **Arcjet**. All four have free tiers.
@@ -24,8 +47,8 @@ The order matters. `docker compose` interpolates the `DB_*` group out of `.env`,
 so the file has to exist before the container starts.
 
 ```bash
-git clone https://github.com/JordanGrieve/ai-powered-job-prep.git
-cd ai-powered-job-prep
+git clone https://github.com/JordanGrieve/callback.git
+cd callback
 npm install
 cp .env.example .env      # then fill it in — see below
 docker compose up -d --wait
@@ -41,7 +64,8 @@ npm run dev
 They are validated by Zod at module load in `app/data/env/{server,client}.ts`,
 and those modules are imported by `proxy.ts`, `app/drizzle/db.ts` and
 `drizzle.config.ts` — so a **partially** filled `.env` fails fast at middleware
-import rather than at the point of use. That is deliberate.
+import rather than at the point of use. That is deliberate. The exception is the four
+`NEXT_PUBLIC_*` values, which are checked when a page that uses them loads.
 
 Two values need explaining beyond the comments in `.env.example`; see
 [Clerk Billing](#clerk-billing) and [Hume EVI](#hume-evi-configuration) below.
@@ -82,15 +106,24 @@ CI (`.github/workflows/ci.yml`) runs exactly these four on every PR.
 
 ### `proxy.ts`
 
-This is the app's only authorization boundary. It:
+This is where sign-in is enforced. Ownership and plan checks are in the server
+actions. It:
 
-- declares the public routes (`/`, `/sign-in`, `/sign-up`, `/api/webhooks/*`)
-  and calls `auth.protect()` on everything else;
+- declares the public routes (`/`, `/privacy`, `/sign-in`, `/sign-up`,
+  `/api/webhooks/*` and the metadata routes: `/robots.txt`, `/sitemap.xml`,
+  `/opengraph-image`) and calls `auth.protect()` on everything else;
 - runs Arcjet shield, bot detection and a 50/min sliding window — **except** on
-  `/api/webhooks/*`, which must bypass it (Svix is not an allowed bot category,
-  and a 403 there silently drops every Clerk user event forever);
-- returns 429 with `Retry-After` for rate-limit denials, 403 otherwise, and logs
-  `decision.reason` either way.
+  the metadata routes and on `/api/webhooks/*`, which must bypass it (Svix is
+  not an allowed bot category, and a 403 there silently drops every Clerk user
+  event forever);
+- answers known scanner paths with a 404 if one ever reaches it (the matcher
+  already skips them);
+- returns 429 with `Retry-After` for rate-limit denials and 403 for other Arcjet
+  denials, and logs `decision.reason` either way.
+
+The matcher at the bottom of the file skips `/`, `/privacy`, the metadata
+routes, known scanner paths and static files, so the proxy doesn't run for those
+at all.
 
 ### The interview flow
 
@@ -125,7 +158,7 @@ plans that carry them are configured in the Clerk dashboard.
 | `unlimited_resume_analysis` | Resume analysis | `features/resume/permissions.ts` |
 
 Every slug is now enforced server-side, in the action as well as the page — the
-page check is a redirect for the user's benefit; the action check is what stops
+page check is a redirect or a disabled button for the user's benefit; the action check is what stops
 a direct POST.
 
 Two things to know:
@@ -137,20 +170,6 @@ Two things to know:
   everyone — while the app otherwise looks completely healthy, with no error
   anywhere pointing at the cause. If nobody can start an interview on a fresh
   Clerk instance, check this first.
-
-## What the app does
-
-Three things, each scoped to one job description:
-
-- **Practice interviewing** — a live Hume EVI voice conversation, then written
-  Gemini feedback scored across seven categories.
-- **Answer technical questions** — generated at a chosen difficulty, with an
-  AI review of the answer you type. Answers are not persisted.
-- **Refine your resume** — upload a PDF (or `.txt`/`.md`) and get it assessed
-  against that specific role. The file is sent to Gemini inline and is never
-  stored.
-
-Plus `/app/billing` for plan, usage and subscription management.
 
 ## Hume EVI configuration
 
@@ -207,15 +226,18 @@ URL; when it had to cut, `_StartCall` sends the full set as a
   separate branch database, add their values to the Preview environment, then
   delete `vercel.json`.
 
-- `next.config.ts` still uses `experimental.useCache`, which is deprecated on
-  16.3.x. Migrating to the top-level `cacheComponents` flag is a real
-  prerendering migration, not a rename — it is tracked separately.
 - The CSP in `next.config.ts` ships as **report-only**. Load `/app/upgrade` and a
   live interview page, confirm zero violations, then rename the header to
   `Content-Security-Policy`.
-- Migrations must run before the new build serves traffic. The `migrate` job in
-  `.github/workflows/ci.yml` does this on push to `main` and needs a single
+- The `migrate` job in `.github/workflows/ci.yml` applies migrations on push to
+  `main`, but nothing makes Vercel wait for it, so a new build can go live before
+  its migration has run. If new code needs a new
+  column, release the migration first and the code that uses it after. The job needs a single
   `DATABASE_URL` repository secret (Settings → Secrets and variables →
   Actions). Without it the job logs a notice and exits cleanly rather than
   failing. Use the connection string your provider gives you verbatim — the
   `sslmode` and `channel_binding` parameters matter.
+
+## License
+
+There's no licence file, so the code isn't licensed for reuse.
