@@ -23,6 +23,11 @@ description:
   role. The file goes to Google Gemini for the review and is never stored. Its name and the
   written feedback are.
 
+I started it by following Web Dev Simplified's
+[AI-powered job prep tutorial](https://github.com/WebDevSimplified/ai-powered-job-prep), then
+kept building. The saved practice history, the 20-minute limit on interviews, the privacy
+policy, the automated tests and the CI are my additions.
+
 ## Tech stack
 
 | Part | Built with |
